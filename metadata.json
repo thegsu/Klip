@@ -1,0 +1,6 @@
+{
+  "name": "Klip",
+  "description": "Minimal dark theme video and audio downloader for links.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
