@@ -1,6 +1,7 @@
 package com.example.data.network
 
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.URI
+import java.util.Locale
 
 object YouTubeLinkParser {
 
@@ -10,112 +11,82 @@ object YouTubeLinkParser {
         "m.youtube.com",
         "music.youtube.com",
         "youtu.be",
-        "www.youtu.be",
-        "youtube-nocookie.com",
-        "www.youtube-nocookie.com"
+        "www.youtu.be"
     )
 
     private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
-    private val URL_IN_TEXT_REGEX = Regex("https?://[^\\s<>\"']+")
+    private val URL_REGEX = Regex("https?://[^\\s<>\"'()]+")
 
-    data class ParsedLink(
-        val videoId: String,
-        val canonicalUrl: String,
-        val originalUrl: String
-    )
-
-    fun extractFirstUrl(rawText: String): String {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty()) return ""
-        val match = URL_IN_TEXT_REGEX.find(trimmed)
-        return match?.value?.trimEnd('.', ',', ')', ']') ?: trimmed
+    fun extractFirstUrl(text: String): String? {
+        return URL_REGEX.find(text)?.value?.trimEnd('.', ',', ';', ')', ']')
     }
 
-    fun parse(rawInput: String): ParsedLink? {
-        val candidate = extractFirstUrl(rawInput)
-        if (candidate.isBlank()) return null
+    fun extractVideoId(input: String): String? {
+        val candidate = extractFirstUrl(input.trim()) ?: input.trim()
+        val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+        if (scheme != "http" && scheme != "https") return null
 
-        val normalized = if (candidate.startsWith("http://", ignoreCase = true) ||
-            candidate.startsWith("https://", ignoreCase = true)
-        ) {
-            candidate
-        } else {
-            "https://$candidate"
-        }
-
-        val httpUrl = normalized.toHttpUrlOrNull() ?: return null
-        val scheme = httpUrl.scheme.lowercase()
-        if (scheme != "https" && scheme != "http") return null
-
-        val host = httpUrl.host.lowercase()
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return null
         if (host !in ALLOWED_HOSTS) return null
 
-        val videoId = extractVideoId(host, httpUrl.pathSegments, httpUrl.queryParameter("v"))
-            ?: return null
+        val path = uri.path.orEmpty()
+        val idCandidate = when {
+            host == "youtu.be" || host == "www.youtu.be" -> {
+                path.trim('/').substringBefore('/')
+            }
+            path.startsWith("/shorts/") -> {
+                path.removePrefix("/shorts/").substringBefore('/')
+            }
+            path.startsWith("/embed/") -> {
+                path.removePrefix("/embed/").substringBefore('/')
+            }
+            path.startsWith("/live/") -> {
+                path.removePrefix("/live/").substringBefore('/')
+            }
+            path == "/watch" -> {
+                parseQueryParam(uri.rawQuery, "v")
+            }
+            else -> parseQueryParam(uri.rawQuery, "v")
+        }
 
-        if (!VIDEO_ID_REGEX.matches(videoId)) return null
-
-        return ParsedLink(
-            videoId = videoId,
-            canonicalUrl = "https://www.youtube.com/watch?v=$videoId",
-            originalUrl = httpUrl.toString()
-        )
+        return idCandidate?.takeIf { VIDEO_ID_REGEX.matches(it) }
     }
 
-    private fun extractVideoId(
-        host: String,
-        pathSegments: List<String>,
-        watchParam: String?
-    ): String? {
-        if (!watchParam.isNullOrBlank() && VIDEO_ID_REGEX.matches(watchParam)) {
-            return watchParam
-        }
-
-        val cleanSegments = pathSegments.filter { it.isNotBlank() }
-        if (cleanSegments.isEmpty()) return null
-
-        if (host == "youtu.be" || host == "www.youtu.be") {
-            return cleanSegments.firstOrNull()?.takeIf { VIDEO_ID_REGEX.matches(it) }
-        }
-
-        val first = cleanSegments[0].lowercase()
-        if ((first == "shorts" || first == "embed" || first == "live" || first == "v") &&
-            cleanSegments.size >= 2
-        ) {
-            return cleanSegments[1].takeIf { VIDEO_ID_REGEX.matches(it) }
-        }
-
-        return null
+    fun isSafeHttpsMediaUrl(url: String): Boolean {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+        return uri.scheme?.equals("https", ignoreCase = true) == true &&
+            !uri.host.isNullOrBlank()
     }
 
-    /**
-     * Validates an optional user-provided HTTPS converter endpoint URL.
-     * Blank string is valid (means use built-in resolver).
-     */
-    fun validateCustomServerUrl(rawUrl: String): String? {
-        val trimmed = rawUrl.trim().trimEnd('/')
+    fun validateCustomServerUrl(raw: String): String? {
+        val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isEmpty()) return ""
-        val parsed = trimmed.toHttpUrlOrNull() ?: return null
-        if (!parsed.scheme.equals("https", ignoreCase = true)) return null
-        if (parsed.host.isBlank() || parsed.host.contains(' ')) return null
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true)) return null
+        if (uri.host.isNullOrBlank()) return null
         return trimmed
     }
 
-    /**
-     * Validates any remote media download URL before opening an HTTP stream.
-     */
-    fun isSafeHttpsMediaUrl(rawUrl: String): Boolean {
-        val parsed = rawUrl.trim().toHttpUrlOrNull() ?: return false
-        return parsed.scheme.equals("https", ignoreCase = true) && parsed.host.isNotBlank()
-    }
-
-    fun sanitizeFileName(rawTitle: String, fallback: String): String {
-        val cleaned = rawTitle
-            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ")
+    fun sanitizeFileName(raw: String, maxLength: Int = 80): String {
+        val cleaned = raw
             .replace(Regex("\\.{2,}"), " ")
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim('.', ' ')
-            .take(80)
-        return cleaned.ifBlank { fallback }
+        val bounded = if (cleaned.length > maxLength) cleaned.take(maxLength).trim('.', ' ') else cleaned
+        return bounded.ifEmpty { "track" }
+    }
+
+    private fun parseQueryParam(rawQuery: String?, key: String): String? {
+        if (rawQuery.isNullOrBlank()) return null
+        for (pair in rawQuery.split('&')) {
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            if (pair.substring(0, idx) == key) {
+                return pair.substring(idx + 1)
+            }
+        }
+        return null
     }
 }

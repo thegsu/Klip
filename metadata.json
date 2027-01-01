@@ -1,6 +1,6 @@
 {
-  "name": "Klip",
-  "description": "Minimal dark theme video and audio downloader for links.",
+  "name": "Sona",
+  "description": "Minimal dark MP3 downloader and offline music player.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

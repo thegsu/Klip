@@ -5,18 +5,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val KlipDarkColorScheme = darkColorScheme(
-    primary = SignalCrimson,
-    onPrimary = Color.White,
-    primaryContainer = SignalCrimsonContainer,
-    onPrimaryContainer = SignalCrimsonSoft,
-    secondary = StudioMint,
+private val RiffDarkColorScheme = darkColorScheme(
+    primary = StudioMint,
+    onPrimary = ObsidianBackground,
+    primaryContainer = StudioMintContainer,
+    onPrimaryContainer = StudioMintSoft,
+    secondary = StudioMintSoft,
     onSecondary = ObsidianBackground,
     secondaryContainer = StudioMintContainer,
-    onSecondaryContainer = StudioMintSoft,
+    onSecondaryContainer = StudioMint,
     tertiary = TextSecondary,
     onTertiary = ObsidianBackground,
     background = ObsidianBackground,
@@ -33,12 +32,12 @@ private val KlipDarkColorScheme = darkColorScheme(
     outline = HairlineBorder,
     outlineVariant = HairlineSubtle,
     error = ErrorRed,
-    onError = Color.White,
+    onError = ObsidianBackground,
     errorContainer = ErrorContainer,
     onErrorContainer = ErrorRed
 )
 
-val KlipShapes = Shapes(
+val RiffShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(14.dp),
@@ -51,9 +50,9 @@ fun KlipTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = KlipDarkColorScheme,
+        colorScheme = RiffDarkColorScheme,
         typography = KlipTypography,
-        shapes = KlipShapes,
+        shapes = RiffShapes,
         content = content
     )
 }

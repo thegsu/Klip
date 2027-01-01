@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Klip"
+rootProject.name = "Sona"
 
 include(":app")

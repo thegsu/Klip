@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_klip_icon_art_1798656350371"
+        android:drawable="@drawable/ic_sona_icon_art_1798728719199"
         android:gravity="center" />
 </layer-list>
