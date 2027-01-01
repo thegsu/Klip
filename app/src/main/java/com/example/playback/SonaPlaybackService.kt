@@ -9,13 +9,19 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes as PlatformAudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadata as PlatformMediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -67,12 +73,46 @@ class SonaPlaybackService : Service() {
     private lateinit var player: ExoPlayer
     private lateinit var mediaSession: MediaSession
     private lateinit var notificationManager: NotificationManager
+    private lateinit var audioManager: AudioManager
+    private var focusRequest: AudioFocusRequest? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var forcePlaying = false
+    private var wasPausedByFocus = false
+    private var suppressFocusLossUntilMs = 0L
 
     private val queueMap = HashMap<String, AudioTrack>()
     private var artworkJob: Job? = null
     private var currentArtTrackId: String? = null
     private var currentArtBitmap: Bitmap? = null
     private var isForeground = false
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                // Once we cleanly own focus again (e.g., call ended), restore normal auto-pause.
+                forcePlaying = false
+                player.volume = 1f
+            }
+
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (!forcePlaying && SystemClock.elapsedRealtime() >= suppressFocusLossUntilMs) {
+                    player.volume = DUCK_VOLUME
+                }
+            }
+
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (forcePlaying || SystemClock.elapsedRealtime() < suppressFocusLossUntilMs) {
+                    return@OnAudioFocusChangeListener
+                }
+                if (player.isPlaying) {
+                    wasPausedByFocus = true
+                    player.pause()
+                }
+            }
+        }
+    }
 
     private val _playbackState = MutableStateFlow(EnginePlaybackState())
     val playbackState: StateFlow<EnginePlaybackState> = _playbackState.asStateFlow()
@@ -121,6 +161,7 @@ class SonaPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         notificationManager = getSystemService(NotificationManager::class.java)
+        audioManager = getSystemService(AudioManager::class.java)
         ensureNotificationChannel()
 
         val audioAttributes = AudioAttributes.Builder()
@@ -135,8 +176,8 @@ class SonaPlaybackService : Service() {
 
         player = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
-            // Keep handleAudioFocus = false so playback does not auto-pause or immediately
-            // stop again when the user plays music while on a phone or VoIP call.
+            // Audio focus is managed directly via AudioManager so other apps/calls pause Sona
+            // automatically, while tapping Play manually can still force playback through.
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
@@ -149,11 +190,11 @@ class SonaPlaybackService : Service() {
                     if (player.playbackState == Player.STATE_ENDED) {
                         player.seekTo(0L)
                     }
-                    player.play()
+                    startPlayback(forceIfDenied = true)
                 }
 
                 override fun onPause() {
-                    player.pause()
+                    pausePlayback()
                 }
 
                 override fun onSkipToNext() {
@@ -169,7 +210,7 @@ class SonaPlaybackService : Service() {
                 }
 
                 override fun onStop() {
-                    player.pause()
+                    pausePlayback()
                     stopForegroundSafely(removeNotification = true)
                     stopSelf()
                 }
@@ -186,7 +227,7 @@ class SonaPlaybackService : Service() {
             ACTION_NEXT -> skipNext()
             ACTION_PREV -> skipPrevious()
             ACTION_STOP -> {
-                player.pause()
+                pausePlayback()
                 stopForegroundSafely(removeNotification = true)
                 stopSelf()
             }
@@ -224,7 +265,7 @@ class SonaPlaybackService : Service() {
         player.repeatMode = repeatMode.toPlayerRepeatMode()
         player.setMediaItems(mediaItems, startIndex.coerceIn(tracks.indices), 0L)
         player.prepare()
-        player.play()
+        startPlayback(forceIfDenied = true)
 
         val chosen = tracks.getOrNull(startIndex)
         _playbackState.update {
@@ -257,13 +298,13 @@ class SonaPlaybackService : Service() {
 
     fun togglePlayPause() {
         if (player.isPlaying) {
-            player.pause()
+            pausePlayback()
         } else {
             if (player.playbackState == Player.STATE_ENDED) {
                 player.seekTo(0L)
             }
             if (player.mediaItemCount > 0) {
-                player.play()
+                startPlayback(forceIfDenied = true)
             }
         }
     }
@@ -275,7 +316,7 @@ class SonaPlaybackService : Service() {
         } else {
             player.seekTo(0, 0L)
         }
-        if (!player.isPlaying) player.play()
+        if (!player.isPlaying) startPlayback(forceIfDenied = true)
     }
 
     fun skipPrevious() {
@@ -536,9 +577,77 @@ class SonaPlaybackService : Service() {
         else -> RepeatModeState.OFF
     }
 
+    private fun startPlayback(forceIfDenied: Boolean) {
+        val granted = requestAudioFocus()
+        if (granted) {
+            if (wasPausedByFocus) {
+                // Ignore immediate bounce-back loss right after the user manually resumes.
+                suppressFocusLossUntilMs = SystemClock.elapsedRealtime() + FORCE_GRACE_MS
+            }
+            forcePlaying = false
+            wasPausedByFocus = false
+            player.volume = 1f
+            player.play()
+        } else if (forceIfDenied) {
+            forcePlaying = true
+            wasPausedByFocus = false
+            suppressFocusLossUntilMs = SystemClock.elapsedRealtime() + FORCE_GRACE_MS
+            player.volume = 1f
+            player.play()
+        }
+    }
+
+    private fun pausePlayback() {
+        forcePlaying = false
+        wasPausedByFocus = false
+        suppressFocusLossUntilMs = 0L
+        player.volume = 1f
+        player.pause()
+        abandonAudioFocus()
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val request = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        PlatformAudioAttributes.Builder()
+                            .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                            .setContentType(PlatformAudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(false)
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+                    .build()
+                    .also { focusRequest = it }
+                audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        }.getOrDefault(true)
+    }
+
+    private fun abandonAudioFocus() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(audioFocusListener)
+            }
+        }
+    }
+
     override fun onDestroy() {
         artworkJob?.cancel()
         serviceScope.cancel()
+        abandonAudioFocus()
         player.removeListener(playerListener)
         player.release()
         mediaSession.isActive = false
@@ -549,6 +658,8 @@ class SonaPlaybackService : Service() {
     companion object {
         private const val CHANNEL_ID = "sona_playback"
         private const val NOTIFICATION_ID = 1001
+        private const val DUCK_VOLUME = 0.25f
+        private const val FORCE_GRACE_MS = 2_500L
         private const val ACTION_TOGGLE_PLAY_PAUSE = "com.example.sona.TOGGLE_PLAY_PAUSE"
         private const val ACTION_NEXT = "com.example.sona.NEXT"
         private const val ACTION_PREV = "com.example.sona.PREV"
