@@ -76,6 +76,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.ArtworkCache
 import com.example.data.AudioLibraryScanner
 import com.example.model.AppTab
 import com.example.ui.PlayerViewModel
@@ -158,6 +159,16 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val useRail = maxWidth >= 600.dp
                     val activeTrack = uiState.currentTrack
+                    val historyCovers = remember(uiState.download.history) {
+                        buildMap {
+                            uiState.download.history.forEach { item ->
+                                val url = item.thumbnailUrl
+                                if (!url.isNullOrBlank()) {
+                                    put(ArtworkCache.canonicalUriKey(item.uri), url)
+                                }
+                            }
+                        }
+                    }
 
                     Row(modifier = Modifier.fillMaxSize()) {
                         if (useRail) {
@@ -311,14 +322,11 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 if (activeTrack != null) {
-                                    val activeRemoteCover = uiState.download.history.firstOrNull {
-                                        AudioLibraryScanner.urisMatch(it.uri, activeTrack.uri)
-                                    }?.thumbnailUrl
+                                    val activeRemoteCover = historyCovers[ArtworkCache.canonicalUriKey(activeTrack.uri)]
                                     MiniPlayerBar(
                                         track = activeTrack,
                                         isPlaying = uiState.isPlaying,
-                                        positionMs = uiState.positionMs,
-                                        durationMs = uiState.durationMs,
+                                        progressFlow = viewModel.playbackProgress,
                                         remoteCoverUrl = activeRemoteCover,
                                         onExpand = viewModel::openNowPlaying,
                                         onTogglePlayPause = viewModel::togglePlayPause,
@@ -344,16 +352,13 @@ class MainActivity : ComponentActivity() {
                         exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
                     ) {
                         if (activeTrack != null) {
-                            val activeRemoteCover = uiState.download.history.firstOrNull {
-                                AudioLibraryScanner.urisMatch(it.uri, activeTrack.uri)
-                            }?.thumbnailUrl
+                            val activeRemoteCover = historyCovers[ArtworkCache.canonicalUriKey(activeTrack.uri)]
                             NowPlayingSheet(
                                 track = activeTrack,
                                 trackIndex = uiState.currentTrackIndex,
                                 totalTracks = uiState.tracks.size,
                                 isPlaying = uiState.isPlaying,
-                                positionMs = uiState.positionMs,
-                                durationMs = uiState.durationMs,
+                                progressFlow = viewModel.playbackProgress,
                                 shuffleEnabled = uiState.shuffleEnabled,
                                 repeatMode = uiState.repeatMode,
                                 remoteCoverUrl = activeRemoteCover,

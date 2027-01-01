@@ -25,6 +25,7 @@ import com.example.model.DownloadHistoryItem
 import com.example.model.DownloadPreview
 import com.example.model.DownloadStatus
 import com.example.model.DownloadUiState
+import com.example.model.PlaybackProgress
 import com.example.model.PlayerUiState
 import com.example.model.RepeatModeState
 import com.example.model.SortOrder
@@ -52,6 +53,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _uiState = MutableStateFlow(PlayerUiState())
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    private val _playbackProgress = MutableStateFlow(PlaybackProgress())
+    val playbackProgress: StateFlow<PlaybackProgress> = _playbackProgress.asStateFlow()
 
     private var playbackService: SonaPlaybackService? = null
     private var serviceStateJob: Job? = null
@@ -104,26 +108,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         serviceStateJob = viewModelScope.launch {
             service.playbackState.collect { engine ->
                 var previousId: String? = null
+                var resolvedDuration = 0L
                 _uiState.update { state ->
                     previousId = state.currentTrackId
                     val idx = engine.currentTrackId?.let { id ->
                         state.tracks.indexOfFirst { it.id == id }
                     } ?: -1
-                    val finalDuration = if (engine.durationMs > 0L) {
+                    resolvedDuration = if (engine.durationMs > 0L) {
                         engine.durationMs
                     } else {
-                        state.tracks.getOrNull(idx)?.durationMs ?: state.durationMs
+                        state.tracks.getOrNull(idx)?.durationMs ?: _playbackProgress.value.durationMs
                     }
                     state.copy(
                         currentTrackId = engine.currentTrackId ?: state.currentTrackId,
                         currentTrackIndex = idx,
                         isPlaying = engine.isPlaying,
-                        positionMs = engine.positionMs,
-                        durationMs = finalDuration,
                         shuffleEnabled = engine.shuffleEnabled,
                         repeatMode = engine.repeatMode
                     )
                 }
+                _playbackProgress.value = PlaybackProgress(
+                    positionMs = engine.positionMs,
+                    durationMs = resolvedDuration
+                )
                 if (engine.currentTrackId != null && engine.currentTrackId != previousId) {
                     enrichTrackIfMissing(engine.currentTrackId)
                 }
@@ -680,8 +687,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun seekTo(positionMs: Long) {
-        playbackService?.seekTo(positionMs)
-        _uiState.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+        val clamped = positionMs.coerceAtLeast(0L)
+        playbackService?.seekTo(clamped)
+        _playbackProgress.update { it.copy(positionMs = clamped) }
     }
 
     fun toggleShuffle() {
@@ -745,13 +753,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 state.copy(
                     tracks = updated,
-                    filteredTracks = filterTracks(updated, state.searchQuery),
-                    durationMs = if (state.currentTrackId == trackId && meta.durationMs > 0L) {
-                        meta.durationMs
-                    } else {
-                        state.durationMs
-                    }
+                    filteredTracks = filterTracks(updated, state.searchQuery)
                 )
+            }
+            if (_uiState.value.currentTrackId == trackId && meta.durationMs > 0L) {
+                _playbackProgress.update { it.copy(durationMs = meta.durationMs) }
             }
             updatedTrack?.let { playbackService?.updateTrackMetadata(it) }
         }
@@ -764,12 +770,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         tickerJob = viewModelScope.launch {
             while (isActive) {
                 val service = playbackService ?: break
-                val duration = service.currentDurationMs()
-                _uiState.update { state ->
-                    state.copy(
-                        positionMs = service.currentPositionMs(),
-                        durationMs = if (duration > 0L) duration else state.durationMs
-                    )
+                val pos = service.currentPositionMs()
+                val dur = service.currentDurationMs()
+                _playbackProgress.update { prev ->
+                    val nextDur = if (dur > 0L) dur else prev.durationMs
+                    if (prev.positionMs == pos && prev.durationMs == nextDur) {
+                        prev
+                    } else {
+                        PlaybackProgress(positionMs = pos, durationMs = nextDur)
+                    }
                 }
                 delay(500L)
             }

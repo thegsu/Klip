@@ -43,18 +43,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.AudioLibraryScanner
 import com.example.model.AudioTrack
+import com.example.model.PlaybackProgress
 import com.example.model.RepeatModeState
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun NowPlayingSheet(
@@ -62,8 +65,7 @@ fun NowPlayingSheet(
     trackIndex: Int,
     totalTracks: Int,
     isPlaying: Boolean,
-    positionMs: Long,
-    durationMs: Long,
+    progressFlow: StateFlow<PlaybackProgress>,
     shuffleEnabled: Boolean,
     repeatMode: RepeatModeState,
     onCollapse: () -> Unit,
@@ -87,34 +89,20 @@ fun NowPlayingSheet(
         label = "artwork_scale"
     )
 
-    var isSeeking by remember { mutableStateOf(false) }
-    var seekFraction by remember { mutableFloatStateOf(0f) }
-
-    val safeDuration = durationMs.coerceAtLeast(1L)
-    val displayFraction = if (isSeeking) {
-        seekFraction
-    } else {
-        (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
-    }
-    val displayElapsedMs = if (isSeeking) {
-        (seekFraction * safeDuration).toLong()
-    } else {
-        positionMs
-    }
-
     val backgroundColor = MaterialTheme.colorScheme.background
     val glowColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    val glowBrush = remember(glowColor) {
+        Brush.radialGradient(
+            colors = listOf(glowColor, Color.Transparent),
+            radius = 900f
+        )
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(backgroundColor)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(glowColor, Color.Transparent),
-                    radius = 900f
-                )
-            )
+            .background(glowBrush)
             .safeDrawingPadding()
             .testTag("now_playing_sheet"),
         contentAlignment = Alignment.TopCenter
@@ -168,10 +156,13 @@ fun NowPlayingSheet(
                     title = track.title,
                     remoteUrl = remoteCoverUrl,
                     cornerRadius = 28.dp,
-                    targetDecodePx = 512,
+                    targetDecodePx = 384,
                     isActive = isPlaying,
                     largePlaceholder = true,
-                    modifier = Modifier.scale(artworkScale)
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = artworkScale
+                        scaleY = artworkScale
+                    }
                 )
             }
 
@@ -202,46 +193,11 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Seek slider + monospace timestamps
-            Slider(
-                value = displayFraction,
-                onValueChange = { value ->
-                    isSeeking = true
-                    seekFraction = value
-                },
-                onValueChangeFinished = {
-                    val targetMs = (seekFraction * durationMs.coerceAtLeast(0L)).toLong()
-                    onSeek(targetMs)
-                    isSeeking = false
-                },
-                enabled = durationMs > 0L,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    disabledThumbColor = MaterialTheme.colorScheme.outline,
-                    disabledActiveTrackColor = MaterialTheme.colorScheme.outline
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("now_playing_slider")
+            // Seek slider + monospace timestamps isolated to prevent full-sheet recompositions
+            NowPlayingSeekSection(
+                progressFlow = progressFlow,
+                onSeek = onSeek
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = AudioLibraryScanner.formatDuration(displayElapsedMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = AudioLibraryScanner.formatDuration(durationMs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -339,5 +295,68 @@ fun NowPlayingSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+}
+
+@Composable
+private fun NowPlayingSeekSection(
+    progressFlow: StateFlow<PlaybackProgress>,
+    onSeek: (Long) -> Unit
+) {
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    var isSeeking by remember { mutableStateOf(false) }
+    var seekFraction by remember { mutableFloatStateOf(0f) }
+
+    val durationMs = progress.durationMs
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    val displayFraction = if (isSeeking) {
+        seekFraction
+    } else {
+        (progress.positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    }
+    val displayElapsedMs = if (isSeeking) {
+        (seekFraction * safeDuration).toLong()
+    } else {
+        progress.positionMs
+    }
+
+    Slider(
+        value = displayFraction,
+        onValueChange = { value ->
+            isSeeking = true
+            seekFraction = value
+        },
+        onValueChangeFinished = {
+            val targetMs = (seekFraction * durationMs.coerceAtLeast(0L)).toLong()
+            onSeek(targetMs)
+            isSeeking = false
+        },
+        enabled = durationMs > 0L,
+        colors = SliderDefaults.colors(
+            thumbColor = MaterialTheme.colorScheme.primary,
+            activeTrackColor = MaterialTheme.colorScheme.primary,
+            inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            disabledThumbColor = MaterialTheme.colorScheme.outline,
+            disabledActiveTrackColor = MaterialTheme.colorScheme.outline
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("now_playing_slider")
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = AudioLibraryScanner.formatDuration(displayElapsedMs),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = AudioLibraryScanner.formatDuration(durationMs),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

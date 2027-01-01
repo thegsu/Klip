@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AudioLibraryScanner
 import com.example.model.AudioTrack
 
+private val TrackRowShape = RoundedCornerShape(14.dp)
+
 @Composable
 fun TrackRow(
     track: AudioTrack,
@@ -46,24 +48,21 @@ fun TrackRow(
     remoteCoverUrl: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    val bgColor = if (isCurrent) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
+    val rowBg = if (isCurrent) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent
+    val baseModifier = if (isCurrent) {
+        modifier
+            .fillMaxWidth()
+            .clip(TrackRowShape)
+            .background(rowBg)
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), TrackRowShape)
     } else {
-        Color.Transparent
-    }
-    val borderColor = if (isCurrent) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-    } else {
-        Color.Transparent
+        modifier
+            .fillMaxWidth()
+            .clip(TrackRowShape)
     }
 
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(bgColor)
-            .border(1.dp, borderColor, shape)
+        modifier = baseModifier
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp)
             .testTag("track_row_${track.id.hashCode()}"),
@@ -152,45 +151,30 @@ private fun EqualizerBars(
     }
 
     val transition = rememberInfiniteTransition(label = "eq_bars")
-    val bar1 by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.95f,
+    val phase = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * Math.PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 480, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
+            animation = tween(durationMillis = 1000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
         ),
-        label = "eq_1"
-    )
-    val bar2 by transition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 0.28f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 390, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eq_2"
-    )
-    val bar3 by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 540, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eq_3"
+        label = "eq_phase"
     )
 
     Canvas(modifier = modifier) {
         val barWidth = size.width * 0.22f
         val gap = (size.width - barWidth * 3f) / 2f
-        val heights = floatArrayOf(bar1, bar2, bar3)
+        val p = phase.value
+        val radius = CornerRadius(barWidth / 2f, barWidth / 2f)
         for (i in 0..2) {
-            val h = size.height * heights[i]
+            val wave = kotlin.math.sin((p + i * 1.45f).toDouble()).toFloat()
+            val fraction = 0.28f + 0.64f * ((wave + 1f) * 0.5f)
+            val h = size.height * fraction
             drawRoundRect(
                 color = color,
                 topLeft = Offset(i * (barWidth + gap), size.height - h),
                 size = Size(barWidth, h),
-                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                cornerRadius = radius
             )
         }
     }

@@ -1,5 +1,7 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
+
 enum class AppTab {
     SONGS,
     DOWNLOAD
@@ -28,6 +30,13 @@ enum class DownloadStatus {
     CANCELLED
 }
 
+@Immutable
+data class PlaybackProgress(
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L
+)
+
+@Immutable
 data class AudioTrack(
     val id: String,
     val uri: String,
@@ -39,6 +48,7 @@ data class AudioTrack(
     val mimeType: String? = null
 )
 
+@Immutable
 data class DownloadPreview(
     val videoId: String,
     val title: String,
@@ -48,6 +58,7 @@ data class DownloadPreview(
     val isServerMp3: Boolean = false
 )
 
+@Immutable
 data class DownloadHistoryItem(
     val id: String,
     val title: String,
@@ -58,6 +69,7 @@ data class DownloadHistoryItem(
     val timestampMs: Long = 0L
 )
 
+@Immutable
 data class DownloadUiState(
     val linkInput: String = "",
     val status: DownloadStatus = DownloadStatus.IDLE,
@@ -70,6 +82,7 @@ data class DownloadUiState(
     val history: List<DownloadHistoryItem> = emptyList()
 )
 
+@Immutable
 data class PlayerUiState(
     val activeTab: AppTab = AppTab.SONGS,
     val tracks: List<AudioTrack> = emptyList(),
@@ -85,8 +98,6 @@ data class PlayerUiState(
     val currentTrackId: String? = null,
     val currentTrackIndex: Int = -1,
     val isPlaying: Boolean = false,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatModeState = RepeatModeState.OFF,
     val isNowPlayingExpanded: Boolean = false,

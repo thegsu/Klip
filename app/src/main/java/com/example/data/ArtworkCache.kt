@@ -9,10 +9,14 @@ import android.os.Build
 import android.util.LruCache
 import android.util.Size
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -39,6 +43,11 @@ object ArtworkCache {
 
     private val missingLocal = object : LruCache<String, Boolean>(256) {}
     private val missingRemote = object : LruCache<String, Boolean>(128) {}
+    private val keyHashCache = object : LruCache<String, String>(512) {}
+    private val decodeSemaphore = Semaphore(2)
+    private val sha1Local = object : ThreadLocal<MessageDigest>() {
+        override fun initialValue(): MessageDigest = MessageDigest.getInstance("SHA-1")
+    }
 
     private val _coverRevision = MutableStateFlow(0)
     val coverRevision: StateFlow<Int> = _coverRevision.asStateFlow()
@@ -49,6 +58,18 @@ object ArtworkCache {
             "content://media/external_primary/",
             "content://media/external/"
         )
+    }
+
+    /** Fast synchronous lookup so ArtworkTile renders cached covers on frame 0 without flicker. */
+    fun getMemoryCached(uriString: String, remoteFallbackUrl: String?, targetSizePx: Int): Bitmap? {
+        if (uriString.isNotBlank()) {
+            val canonical = canonicalUriKey(uriString)
+            bitmapCache.get("local:$canonical@$targetSizePx")?.let { return it }
+        }
+        if (!remoteFallbackUrl.isNullOrBlank()) {
+            bitmapCache.get("remote:$remoteFallbackUrl@$targetSizePx")?.let { return it }
+        }
+        return null
     }
 
     suspend fun load(
@@ -62,37 +83,40 @@ object ArtworkCache {
         bitmapCache.get(cacheKey)?.let { return it }
 
         return withContext(Dispatchers.IO) {
-            bitmapCache.get(cacheKey)?.let { return@withContext it }
+            decodeSemaphore.withPermit {
+                coroutineContext.ensureActive()
+                bitmapCache.get(cacheKey)?.let { return@withPermit it }
 
-            // 1. Fast disk cover cache written at download time
-            val diskFile = coverFileForKey(context, canonical)
-            if (diskFile.exists() && diskFile.length() > 0L) {
-                val bmp = decodeSampledFile(diskFile, targetSizePx)
-                if (bmp != null) {
-                    bitmapCache.put(cacheKey, bmp)
-                    return@withContext bmp
+                // 1. Fast disk cover cache written at download time
+                val diskFile = coverFileForKey(context, canonical)
+                if (diskFile.exists() && diskFile.length() > 0L) {
+                    val bmp = decodeSampledFile(diskFile, targetSizePx)
+                    if (bmp != null) {
+                        bitmapCache.put(cacheKey, bmp)
+                        return@withPermit bmp
+                    }
                 }
-            }
 
-            // 2. Embedded album art / system thumbnail
-            if (missingLocal.get(canonical) == null) {
-                val embedded = loadEmbeddedOrSystemThumb(context, uriString, targetSizePx)
-                if (embedded != null) {
-                    bitmapCache.put(cacheKey, embedded)
-                    return@withContext embedded
+                // 2. Embedded album art / system thumbnail
+                if (missingLocal.get(canonical) == null) {
+                    val embedded = loadEmbeddedOrSystemThumb(context, uriString, targetSizePx)
+                    if (embedded != null) {
+                        bitmapCache.put(cacheKey, embedded)
+                        return@withPermit embedded
+                    }
+                    missingLocal.put(canonical, true)
                 }
-                missingLocal.put(canonical, true)
-            }
 
-            // 3. Optional remote fallback (e.g., Download history)
-            if (!remoteFallbackUrl.isNullOrBlank()) {
-                val remote = loadRemoteInternal(context, remoteFallbackUrl, targetSizePx)
-                if (remote != null) {
-                    bitmapCache.put(cacheKey, remote)
-                    return@withContext remote
+                // 3. Optional remote fallback (e.g., Download history)
+                if (!remoteFallbackUrl.isNullOrBlank()) {
+                    val remote = loadRemoteInternal(context, remoteFallbackUrl, targetSizePx)
+                    if (remote != null) {
+                        bitmapCache.put(cacheKey, remote)
+                        return@withPermit remote
+                    }
                 }
+                null
             }
-            null
         }
     }
 
@@ -105,7 +129,10 @@ object ArtworkCache {
         val cacheKey = "remote:$urlString@$targetSizePx"
         bitmapCache.get(cacheKey)?.let { return it }
         return withContext(Dispatchers.IO) {
-            loadRemoteInternal(context, urlString, targetSizePx)
+            decodeSemaphore.withPermit {
+                coroutineContext.ensureActive()
+                loadRemoteInternal(context, urlString, targetSizePx)
+            }
         }
     }
 
@@ -117,7 +144,11 @@ object ArtworkCache {
             file.parentFile?.mkdirs()
             FileOutputStream(file).use { it.write(jpegBytes) }
             missingLocal.remove(canonical)
-            bitmapCache.evictAll()
+            // Only remove stale entries for this track instead of evicting the entire RAM cache.
+            val prefix = "local:$canonical@"
+            bitmapCache.snapshot().keys.forEach { key ->
+                if (key.startsWith(prefix)) bitmapCache.remove(key)
+            }
             _coverRevision.value = _coverRevision.value + 1
         }
     }
@@ -347,14 +378,17 @@ object ArtworkCache {
     }
 
     private fun coverFileForKey(context: Context, key: String): File {
-        val md = MessageDigest.getInstance("SHA-1")
-        val digest = md.digest(key.toByteArray(Charsets.UTF_8))
-        val hex = buildString(20) {
-            for (i in 0 until 10) {
-                val v = digest[i].toInt() and 0xFF
-                append("0123456789abcdef"[v ushr 4])
-                append("0123456789abcdef"[v and 0x0F])
-            }
+        val hex = keyHashCache.get(key) ?: run {
+            val md = sha1Local.get() ?: MessageDigest.getInstance("SHA-1")
+            md.reset()
+            val digest = md.digest(key.toByteArray(Charsets.UTF_8))
+            buildString(20) {
+                for (i in 0 until 10) {
+                    val v = digest[i].toInt() and 0xFF
+                    append("0123456789abcdef"[v ushr 4])
+                    append("0123456789abcdef"[v and 0x0F])
+                }
+            }.also { keyHashCache.put(key, it) }
         }
         return File(File(context.filesDir, COVER_DIR), "$hex.jpg")
     }

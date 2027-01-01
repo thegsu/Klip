@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,22 +24,28 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.model.AudioTrack
+import com.example.model.PlaybackProgress
+import kotlinx.coroutines.flow.StateFlow
+
+private val MiniBarShape = RoundedCornerShape(18.dp)
 
 @Composable
 fun MiniPlayerBar(
     track: AudioTrack,
     isPlaying: Boolean,
-    positionMs: Long,
-    durationMs: Long,
+    progressFlow: StateFlow<PlaybackProgress>,
     onExpand: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -46,39 +53,19 @@ fun MiniPlayerBar(
     applyNavBarPadding: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val progress = if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val shape = RoundedCornerShape(18.dp)
-
     Box(
         modifier = modifier
             .fillMaxWidth()
             .let { if (applyNavBarPadding) it.navigationBarsPadding() else it }
             .padding(horizontal = 12.dp, vertical = 10.dp)
-            .clip(shape)
+            .clip(MiniBarShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .border(1.dp, MaterialTheme.colorScheme.outline, shape)
+            .border(1.dp, MaterialTheme.colorScheme.outline, MiniBarShape)
             .clickable(onClick = onExpand)
             .testTag("mini_player_bar")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Ultra-thin mint progress bar flush at top edge
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction = progress)
-                        .height(2.dp)
-                        .background(MaterialTheme.colorScheme.primary)
-                )
-            }
+            MiniProgressStrip(progressFlow = progressFlow)
 
             Row(
                 modifier = Modifier
@@ -143,6 +130,31 @@ fun MiniPlayerBar(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniProgressStrip(progressFlow: StateFlow<PlaybackProgress>) {
+    val progressState by progressFlow.collectAsStateWithLifecycle()
+    val trackColor = MaterialTheme.colorScheme.outlineVariant
+    val activeColor = MaterialTheme.colorScheme.primary
+    val fraction = if (progressState.durationMs > 0L) {
+        (progressState.positionMs.toFloat() / progressState.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp)
+    ) {
+        drawRect(color = trackColor)
+        if (fraction > 0f) {
+            drawRect(
+                color = activeColor,
+                size = Size(width = size.width * fraction, height = size.height)
+            )
         }
     }
 }

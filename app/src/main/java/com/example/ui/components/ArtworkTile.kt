@@ -38,13 +38,13 @@ import com.example.R
 import com.example.data.ArtworkCache
 import kotlin.math.abs
 
-private val FallbackPalettes = listOf(
-    Color(0xFF0E3B31) to Color(0xFF142126),
-    Color(0xFF1B2E4B) to Color(0xFF121826),
-    Color(0xFF3A1F3D) to Color(0xFF1A1424),
-    Color(0xFF42281B) to Color(0xFF1E1716),
-    Color(0xFF173A3D) to Color(0xFF101C22),
-    Color(0xFF2D234A) to Color(0xFF151426)
+private val FallbackBrushes = listOf(
+    Brush.linearGradient(listOf(Color(0xFF0E3B31), Color(0xFF142126))),
+    Brush.linearGradient(listOf(Color(0xFF1B2E4B), Color(0xFF121826))),
+    Brush.linearGradient(listOf(Color(0xFF3A1F3D), Color(0xFF1A1424))),
+    Brush.linearGradient(listOf(Color(0xFF42281B), Color(0xFF1E1716))),
+    Brush.linearGradient(listOf(Color(0xFF173A3D), Color(0xFF101C22))),
+    Brush.linearGradient(listOf(Color(0xFF2D234A), Color(0xFF151426)))
 )
 
 private val FallbackAccents = listOf(
@@ -55,6 +55,8 @@ private val FallbackAccents = listOf(
     Color(0xFF5AE8D8),
     Color(0xFFB39DFF)
 )
+
+private val MONOGRAM_SPLIT_REGEX = Regex("[\\s\\-_•·]+")
 
 @Composable
 fun ArtworkTile(
@@ -70,9 +72,18 @@ fun ArtworkTile(
 ) {
     val context = LocalContext.current
     val coverRevision by ArtworkCache.coverRevision.collectAsState()
-    var bitmap by remember(uri, remoteUrl, targetDecodePx) { mutableStateOf<Bitmap?>(null) }
+    val cachedNow = remember(uri, remoteUrl, targetDecodePx, coverRevision) {
+        ArtworkCache.getMemoryCached(uri, remoteUrl, targetDecodePx)
+    }
+    var bitmap by remember(uri, remoteUrl, targetDecodePx, coverRevision) {
+        mutableStateOf(cachedNow)
+    }
 
     LaunchedEffect(uri, remoteUrl, targetDecodePx, coverRevision) {
+        if (cachedNow != null) {
+            bitmap = cachedNow
+            return@LaunchedEffect
+        }
         bitmap = when {
             uri.isNotBlank() -> ArtworkCache.load(
                 context = context,
@@ -93,7 +104,7 @@ fun ArtworkTile(
     val seed = remember(uri, title) {
         abs((if (title.isNotBlank()) title else uri).hashCode())
     }
-    val palette = FallbackPalettes[seed % FallbackPalettes.size]
+    val brush = FallbackBrushes[seed % FallbackBrushes.size]
     val accent = FallbackAccents[seed % FallbackAccents.size]
     val monogram = remember(title) { buildMonogram(title) }
 
@@ -107,11 +118,7 @@ fun ArtworkTile(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(palette.first, palette.second)
-                )
-            )
+            .background(brush)
             .border(width = 1.dp, color = borderColor, shape = shape),
         contentAlignment = Alignment.Center
     ) {
@@ -153,7 +160,7 @@ fun ArtworkTile(
 private fun buildMonogram(title: String): String? {
     val words = title
         .trim()
-        .split(Regex("[\\s\\-_•·]+"))
+        .split(MONOGRAM_SPLIT_REGEX)
         .filter { token -> token.any { it.isLetterOrDigit() } }
     if (words.isEmpty()) return null
     val first = words[0].firstOrNull { it.isLetterOrDigit() }?.uppercaseChar() ?: return null

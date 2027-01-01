@@ -15,10 +15,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -53,6 +53,11 @@ import com.example.model.DownloadStatus
 import com.example.model.DownloadUiState
 import com.example.ui.components.ArtworkTile
 
+private val InputShape = RoundedCornerShape(16.dp)
+private val FolderChipShape = RoundedCornerShape(12.dp)
+private val PreviewCardShape = RoundedCornerShape(18.dp)
+private val HistoryRowShape = RoundedCornerShape(14.dp)
+
 @Suppress("DEPRECATION")
 @Composable
 fun DownloadScreen(
@@ -77,13 +82,17 @@ fun DownloadScreen(
         download.status == DownloadStatus.DOWNLOADING ||
         download.status == DownloadStatus.ENCODING
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = bottomPadding)
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 8.dp,
+            bottom = bottomPadding
+        )
     ) {
+        item(key = "download_controls", contentType = "controls") {
+            Column(modifier = Modifier.fillMaxWidth()) {
         // Minimal URL input card
         OutlinedTextField(
             value = download.linkInput,
@@ -97,7 +106,7 @@ fun DownloadScreen(
             },
             singleLine = true,
             enabled = !isBusy,
-            shape = RoundedCornerShape(16.dp),
+            shape = InputShape,
             trailingIcon = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (download.linkInput.isNotEmpty() && !isBusy) {
@@ -186,7 +195,7 @@ fun DownloadScreen(
             Row(
                 modifier = Modifier
                     .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(FolderChipShape)
                     .clickable(onClick = onOpenSettings)
                     .padding(horizontal = 10.dp)
                     .testTag("download_folder_chip"),
@@ -216,12 +225,12 @@ fun DownloadScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(PreviewCardShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .border(
                         1.dp,
                         MaterialTheme.colorScheme.outline,
-                        RoundedCornerShape(18.dp)
+                        PreviewCardShape
                     )
                     .padding(16.dp)
             ) {
@@ -375,12 +384,11 @@ fun DownloadScreen(
                         ) {
                             listOf(320, 192, 128).forEach { kbps ->
                                 val selected = download.selectedBitrateKbps == kbps
-                                val chipShape = RoundedCornerShape(12.dp)
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
-                                        .clip(chipShape)
+                                        .clip(FolderChipShape)
                                         .background(
                                             if (selected) {
                                                 MaterialTheme.colorScheme.primaryContainer
@@ -395,7 +403,7 @@ fun DownloadScreen(
                                             } else {
                                                 MaterialTheme.colorScheme.outline
                                             },
-                                            chipShape
+                                            FolderChipShape
                                         )
                                         .clickable { onSelectBitrate(kbps) }
                                         .testTag("bitrate_chip_$kbps"),
@@ -463,47 +471,53 @@ fun DownloadScreen(
             }
         }
 
-        // Download history beneath the download card
+        } // end controls Column
+        } // end controls item
+
+        // Download history beneath the download card (lazily composed for low-end smoothness)
         if (download.history.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(22.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(R.string.history_title),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Box(
-                    modifier = Modifier
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onClearHistory)
-                        .padding(horizontal = 10.dp)
-                        .testTag("history_clear_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_clear_history),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+            item(key = "history_header", contentType = "history_header") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(modifier = Modifier.height(22.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.history_title),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Box(
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onClearHistory)
+                                .padding(horizontal = 10.dp)
+                                .testTag("history_clear_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.action_clear_history),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
             }
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                download.history.forEach { item ->
-                    HistoryRow(
-                        item = item,
-                        onPlay = { onPlayHistoryItem(item) },
-                        onRemove = { onRemoveHistoryItem(item.id) }
-                    )
-                }
+            items(
+                items = download.history,
+                key = { it.id },
+                contentType = { "history" }
+            ) { item ->
+                HistoryRow(
+                    item = item,
+                    onPlay = { onPlayHistoryItem(item) },
+                    onRemove = { onRemoveHistoryItem(item.id) }
+                )
             }
         }
     }
@@ -515,11 +529,10 @@ private fun HistoryRow(
     onPlay: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
+            .clip(HistoryRowShape)
             .clickable(onClick = onPlay)
             .padding(start = 4.dp, end = 0.dp, top = 6.dp, bottom = 6.dp)
             .testTag("history_row_${item.id.hashCode()}"),
