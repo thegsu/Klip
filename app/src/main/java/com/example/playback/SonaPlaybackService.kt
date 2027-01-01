@@ -135,7 +135,9 @@ class SonaPlaybackService : Service() {
 
         player = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            // Keep handleAudioFocus = false so playback does not auto-pause or immediately
+            // stop again when the user plays music while on a phone or VoIP call.
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
